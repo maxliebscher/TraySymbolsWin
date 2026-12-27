@@ -122,6 +122,7 @@ struct MenuVisualItem {
 
 HINSTANCE g_instance = nullptr;
 HWND g_mainWindow = nullptr;
+HWND g_managerWindow = nullptr;
 HICON g_icon = nullptr;
 UINT g_taskbarCreatedMessage = 0;
 Language g_language = Language::English;
@@ -1161,9 +1162,11 @@ LRESULT CALLBACK ManagerWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
         case IDC_DOWN:
             MoveSelectedManagerEntry(state, 1);
             return 0;
+        case IDOK:
         case IDC_OK:
             FinishManagerDialog(state, true);
             return 0;
+        case IDCANCEL:
         case IDC_CANCEL:
             FinishManagerDialog(state, false);
             return 0;
@@ -1177,7 +1180,9 @@ LRESULT CALLBACK ManagerWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARA
         }
         return 0;
     case WM_NCDESTROY:
-        delete state;
+        if (g_managerWindow == hwnd) {
+            g_managerWindow = nullptr;
+        }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
         return 0;
     default:
@@ -1223,10 +1228,16 @@ void CenterWindowOnOwner(HWND hwnd, HWND owner)
 
 void ShowSymbolManager()
 {
+    if (g_managerWindow && IsWindow(g_managerWindow)) {
+        ShowWindow(g_managerWindow, SW_RESTORE);
+        SetForegroundWindow(g_managerWindow);
+        return;
+    }
+
     RegisterManagerWindowClass();
 
-    ManagerState* state = new ManagerState();
-    state->items = g_customSymbols;
+    ManagerState state;
+    state.items = g_customSymbols;
 
     HWND dialog = CreateWindowExW(
         WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT,
@@ -1240,27 +1251,44 @@ void ShowSymbolManager()
         g_mainWindow,
         nullptr,
         g_instance,
-        state);
+        &state);
 
     if (!dialog) {
-        delete state;
         MessageBoxW(g_mainWindow, Ui().managerOpenFailedMessage, kAppName, MB_ICONERROR);
         return;
     }
 
+    g_managerWindow = dialog;
     CenterWindowOnOwner(dialog, g_mainWindow);
     EnableWindow(g_mainWindow, FALSE);
     ShowWindow(dialog, SW_SHOW);
     UpdateWindow(dialog);
 
     MSG message = {};
-    while (IsWindow(dialog) && GetMessageW(&message, nullptr, 0, 0) > 0) {
+    while (IsWindow(dialog)) {
+        const BOOL status = GetMessageW(&message, nullptr, 0, 0);
+        if (status == 0) {
+            if (IsWindow(dialog)) {
+                DestroyWindow(dialog);
+            }
+            PostQuitMessage(static_cast<int>(message.wParam));
+            break;
+        }
+        if (status < 0) {
+            if (IsWindow(dialog)) {
+                DestroyWindow(dialog);
+            }
+            break;
+        }
         if (!IsDialogMessageW(dialog, &message)) {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
     }
 
+    if (g_managerWindow == dialog) {
+        g_managerWindow = nullptr;
+    }
     EnableWindow(g_mainWindow, TRUE);
     SetForegroundWindow(g_mainWindow);
 }
@@ -1279,7 +1307,12 @@ LRESULT CALLBACK MainWindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM l
         return 0;
     case kTrayMessage:
         if (lParam == WM_LBUTTONUP || lParam == WM_RBUTTONUP || lParam == WM_CONTEXTMENU) {
-            ShowTrayMenu();
+            if (g_managerWindow && IsWindow(g_managerWindow)) {
+                ShowWindow(g_managerWindow, SW_RESTORE);
+                SetForegroundWindow(g_managerWindow);
+            } else {
+                ShowTrayMenu();
+            }
         }
         return 0;
     case WM_MEASUREITEM:
